@@ -1,0 +1,15 @@
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/ndr}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+server:
+  port: ${PORT:8080}
+management:
+  endpoints.web.exposure.include: health
+app:
+  tms:
+    base-url: ${TMS_BASE_URL:https://d2fx6o52qv8n2b.cloudfront.net}
+    api-key: ${TMS_API_KEY:}
+    requests-per-minute: 30
+  eval-hooks-enabled: ${EVAL_HOOKS_ENABLED:false}
