@@ -37,7 +37,26 @@ public class WriteService {
         if (status.equals("DONE")) return Result.DONE;
         if (status.equals("FAILED")) return Result.REJECTED;
 
-        jdbc.sql("update write_log set attempts = attempts + 1 where idempotency_key = ?").param(key).update();
+        return send(tms, key, awb, action, json);
+    }
+
+    /** Resends a PENDING write with its original key and body, so the TMS can deduplicate it. */
+    public Result retry(TmsClient tms, String key) {
+        var row = jdbc.sql("""
+                select awb, action, payload::text as payload, status from write_log
+                where idempotency_key = ? and tenant_ref = ?
+                """).params(key, tms.tenantRef()).query().singleRow();
+        String status = (String) row.get("status");
+        if (status.equals("DONE")) return Result.DONE;
+        if (status.equals("FAILED")) return Result.REJECTED;
+        // jsonb reorders fields, so rebuild the body in the same order as the first attempt
+        String json = JSON.writeValueAsString(new TreeMap<>(JSON.readValue((String) row.get("payload"), Map.class)));
+        return send(tms, key, (String) row.get("awb"), (String) row.get("action"), json);
+    }
+
+    private Result send(TmsClient tms, String key, String awb, String action, String json) {
+        jdbc.sql("update write_log set attempts = attempts + 1, last_attempt_at = now() where idempotency_key = ?")
+                .param(key).update();
         try {
             tms.write(awb, action, json, key);
         } catch (TmsException e) {

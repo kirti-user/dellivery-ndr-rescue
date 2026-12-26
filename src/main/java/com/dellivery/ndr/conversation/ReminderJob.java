@@ -28,8 +28,13 @@ public class ReminderJob {
     @Transactional
     public void run() {
         // handover first, so a conversation is never reminded and handed over in the same run
-        jdbc.sql("update conversation c set state = 'NO_REPLY_HANDOFF' where reminder_sent_at is not null and " + SILENT)
-                .param(minutes).update();
+        jdbc.sql("""
+                with moved as (
+                    update conversation c set state = 'NO_REPLY_HANDOFF'
+                    where reminder_sent_at is not null and %s returning tenant_ref, awb)
+                insert into timeline_event (tenant_ref, awb, event_type)
+                select tenant_ref, awb, 'STATE_NO_REPLY_HANDOFF' from moved
+                """.formatted(SILENT)).param(minutes).update();
 
         var due = jdbc.sql("select id, language from conversation c where reminder_sent_at is null and " + SILENT)
                 .param(minutes).query().listOfRows();

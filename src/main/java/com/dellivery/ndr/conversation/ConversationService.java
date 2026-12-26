@@ -6,6 +6,7 @@ import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -79,10 +80,10 @@ public class ConversationService {
     }
 
     public synchronized List<String> receive(UUID id, String text) {
-        TmsClient tms = clients.get(id);
+        TmsClient tms = clients.computeIfAbsent(id, this::restore);
         if (tms == null) throw new NoSuchElementException("Unknown conversation");
         var row = jdbc.sql("""
-                select c.awb, c.ndr_id, c.pending::text as pending, s.city, s.phone_hash
+                select c.awb, c.ndr_id, c.state, c.pending::text as pending, s.city, s.phone_hash
                 from conversation c join shipment s using (tenant_ref, awb) where c.id = ?
                 """).param(id).query().singleRow();
         String awb = (String) row.get("awb");
@@ -92,7 +93,10 @@ public class ConversationService {
         Engine engine = new Engine(LocalDate.now(ZoneId.of("Asia/Kolkata")), pin -> serviceable(tms, pin));
         Engine.Turn turn = engine.handle(before, text);
         String reply = turn.reply();
-        String dbState = turn.state().phase();
+        String current = (String) row.get("state");
+        // a chat message must not overwrite "write still pending" or "desk needed"
+        boolean waiting = current.equals("WRITING") || current.equals("NEEDS_AGENT");
+        String dbState = waiting && turn.write() == null ? current : turn.state().phase();
 
         if (turn.write() != null) {
             Map<String, Object> payload = new HashMap<>(turn.state().data());
@@ -102,11 +106,13 @@ public class ConversationService {
                 jdbc.sql("insert into opt_out (phone_hash) values (?) on conflict do nothing")
                         .param(row.get("phone_hash")).update();
             }
+            timeline(tms, awb, "WRITE_REQUESTED", Map.of("action", turn.write()));
             var result = writes.write(tms, awb, (String) row.get("ndr_id"), turn.write(), payload);
             timeline(tms, awb, "WRITE_" + result, Map.of("action", turn.write()));
             if (!turn.write().equals("opt-out")) {
                 reply = Messages.get(turn.state().lang(), result == WriteService.Result.DONE ? "done" : "noted");
                 if (result == WriteService.Result.PENDING) dbState = "WRITING";
+                else if (result != WriteService.Result.DONE) dbState = "NEEDS_AGENT";
             }
         }
 
@@ -116,9 +122,55 @@ public class ConversationService {
                 where id = ?
                 """).params(dbState, turn.state().lang(), JSON.writeValueAsString(turn.state()), turn.write(), dbState, id).update();
 
+        if (!dbState.equals(current)) timeline(tms, awb, "STATE_" + dbState, Map.of());
+
         if (reply == null) return List.of();
         say(tms, awb, id, "AGENT", reply);
         return List.of(reply);
+    }
+
+    /** Retries writes whose outcome is unknown. Stops after 20 attempts and asks the desk. */
+    @Scheduled(fixedDelay = 60_000, initialDelay = 30_000)
+    public synchronized void retryPendingWrites() {
+        var due = jdbc.sql("""
+                select idempotency_key, tenant_ref, awb, ndr_id, action, attempts from write_log
+                where status = 'PENDING' and attempts < 20 and last_attempt_at < now() - interval '1 minute'
+                order by last_attempt_at limit 20
+                """).query().listOfRows();
+        for (var row : due) {
+            var client = factory.byRef((String) row.get("tenant_ref"));
+            if (client.isEmpty()) continue;
+            var result = writes.retry(client.get(), (String) row.get("idempotency_key"));
+            settle(client.get(), row, result);
+        }
+    }
+
+    private void settle(TmsClient tms, Map<String, Object> write, WriteService.Result result) {
+        String awb = (String) write.get("awb");
+        String action = (String) write.get("action");
+        timeline(tms, awb, "RETRY_" + result, Map.of("action", action));
+        boolean gaveUp = result == WriteService.Result.PENDING && (Integer) write.get("attempts") + 1 >= 20;
+        if (action.equals("opt-out") || (result == WriteService.Result.PENDING && !gaveUp)) return;
+
+        String state = result == WriteService.Result.DONE ? "RESOLVED" : "NEEDS_AGENT";
+        var moved = jdbc.sql("""
+                update conversation set state = ?, outcome = ?,
+                    resolved_at = case when ? = 'RESOLVED' then now() else resolved_at end
+                where tenant_ref = ? and ndr_id = ? and state in ('WRITING','CONFIRMING')
+                returning id, language
+                """).params(state, action, state, tms.tenantRef(), write.get("ndr_id")).query().listOfRows();
+        for (var conversation : moved) {
+            timeline(tms, awb, "STATE_" + state, Map.of());
+            if (state.equals("RESOLVED")) {
+                say(tms, awb, (UUID) conversation.get("id"), "AGENT",
+                        Messages.get((String) conversation.get("language"), "done"));
+            }
+        }
+    }
+
+    private TmsClient restore(UUID id) {
+        return jdbc.sql("select tenant_ref from conversation where id = ?").param(id).query(String.class)
+                .optional().flatMap(factory::byRef).orElse(null);
     }
 
     private boolean serviceable(TmsClient tms, String pincode) {
