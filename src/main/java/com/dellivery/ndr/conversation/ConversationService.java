@@ -33,7 +33,11 @@ public class ConversationService {
         TmsClient tms = factory.forKey(apiKey);
         JsonNode event = find(tms.ndr(awb));
         if (event == null) throw new NoSuchElementException("No NDR for this AWB");
+        return startFromEvent(tms, awb, event);
+    }
 
+    /** Also used by the poller, which already has the event and needs no extra TMS call. */
+    public synchronized Started startFromEvent(TmsClient tms, String awb, JsonNode event) {
         String ndrId = event.path("ndr_id").asString("");
         String reason = event.path("reason_code").asString("");
         String phoneHash = Keys.tenantRef(event.path("customer").path("phone").asString(""));
@@ -83,7 +87,7 @@ public class ConversationService {
         TmsClient tms = clients.computeIfAbsent(id, this::restore);
         if (tms == null) throw new NoSuchElementException("Unknown conversation");
         var row = jdbc.sql("""
-                select c.awb, c.ndr_id, c.state, c.pending::text as pending, s.city, s.phone_hash
+                select c.awb, c.ndr_id, c.state, c.human_takeover, c.pending::text as pending, s.city, s.phone_hash
                 from conversation c join shipment s using (tenant_ref, awb) where c.id = ?
                 """).param(id).query().singleRow();
         String awb = (String) row.get("awb");
@@ -92,6 +96,8 @@ public class ConversationService {
 
         Engine engine = new Engine(LocalDate.now(ZoneId.of("Asia/Kolkata")), pin -> serviceable(tms, pin));
         Engine.Turn turn = engine.handle(before, text);
+        // during takeover the agent stays silent, but STOP is always honoured
+        if ((Boolean) row.get("human_takeover") && !"opt-out".equals(turn.write())) return List.of();
         String reply = turn.reply();
         String current = (String) row.get("state");
         // a chat message must not overwrite "write still pending" or "desk needed"
@@ -161,7 +167,9 @@ public class ConversationService {
                 """).params(state, action, state, tms.tenantRef(), write.get("ndr_id")).query().listOfRows();
         for (var conversation : moved) {
             timeline(tms, awb, "STATE_" + state, Map.of());
-            if (state.equals("RESOLVED")) {
+            boolean takenOver = jdbc.sql("select human_takeover from conversation where id = ?")
+                    .param(conversation.get("id")).query(Boolean.class).single();
+            if (state.equals("RESOLVED") && !takenOver) {
                 say(tms, awb, (UUID) conversation.get("id"), "AGENT",
                         Messages.get((String) conversation.get("language"), "done"));
             }

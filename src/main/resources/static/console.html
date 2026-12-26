@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NDR ops console</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:16px}
+#metrics{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.card{border:1px solid #ddd;border-radius:8px;padding:8px 14px}.card b{display:block;font-size:20px}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:6px;text-align:left;font-size:14px}
+tbody tr{cursor:pointer}tbody tr:hover{background:#f3f7ff}
+.wrap{display:flex;gap:16px;flex-wrap:wrap}.wrap>div{flex:1;min-width:320px;overflow:auto}
+#chat,#timeline{max-height:40vh;overflow:auto;border:1px solid #ddd;padding:8px;margin:8px 0;white-space:pre-wrap;font-size:14px}
+</style>
+<h2>NDR ops console</h2>
+<div>
+  <select id="state"><option value="">All states</option></select>
+  <select id="reason"><option value="">All reasons</option></select>
+  <select id="language"><option value="">All languages</option></select>
+  <button id="key">Set access token</button> <span id="error" style="color:#b00"></span>
+</div>
+<div id="metrics"></div>
+<div class="wrap">
+  <div><table><thead><tr><th>AWB</th><th>Brand</th><th>Reason</th><th>Lang</th><th>State</th><th>Outcome</th></tr></thead><tbody id="rows"></tbody></table></div>
+  <div id="detail" hidden>
+    <h3 id="title"></h3>
+    <button data-a="takeover">Take over</button> <button data-a="release">Give back to agent</button>
+    <button data-a="handled">Mark handled</button> <a id="link" target="_blank">Open customer chat</a>
+    <div id="chat"></div>
+    <input id="text" placeholder="Reply (take over first)" style="width:70%"> <button data-a="reply">Send</button>
+    <h4>Timeline</h4><div id="timeline"></div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let selected = null;
+const options = {
+  state: ['AWAITING_REPLY','COLLECTING','CONFIRMING','WRITING','RESOLVED','NEEDS_AGENT','NO_REPLY_HANDOFF','CLOSED','OPTED_OUT'],
+  reason: ['CUSTOMER_NOT_REACHABLE','ADDRESS_ISSUE','FUTURE_DELIVERY_REQUESTED','CUSTOMER_REFUSED','COD_NOT_READY'],
+  language: ['en','hinglish','hi','ta']
+};
+for (const [id, list] of Object.entries(options)) {
+  list.forEach(v => $(id).add(new Option(v, v)));
+  $(id).onchange = load;
+}
+$('key').onclick = () => { sessionStorage.setItem('token', prompt('Console token') || ''); load(); };
+async function api(path, init = {}) {
+  const r = await fetch('/api/console/' + path, {...init,
+    headers: {'X-Console-Token': sessionStorage.getItem('token') || '', 'Content-Type': 'application/json'}});
+  $('error').textContent = r.ok ? '' : r.status === 401 ? 'Enter the access token' : 'Action failed (' + r.status + ')';
+  if (!r.ok) throw new Error(r.status);
+  const body = await r.text();
+  return body ? JSON.parse(body) : null;
+}
+function el(tag, text) { const e = document.createElement(tag); e.textContent = text ?? ''; return e; }
+async function load() {
+  const q = new URLSearchParams({state: $('state').value, reason: $('reason').value, language: $('language').value});
+  const [rows, m] = await Promise.all([api('conversations?' + q), api('metrics')]);
+  const pct = n => m.total ? Math.round(100 * n / m.total) + '%' : '-';
+  $('metrics').replaceChildren(...[
+    ['Conversations', m.total], ['Contacted', m.contacted], ['Replied', m.replied], ['Resolved', m.resolved],
+    ['Rescued', pct(m.rescued)], ['Needs desk', m.needs_desk],
+    ['Median time to resolve', m.median_minutes == null ? '-' : Math.round(m.median_minutes) + ' min']
+  ].map(([label, value]) => { const d = el('div', label); d.className = 'card'; d.prepend(el('b', value)); return d; }));
+  $('rows').replaceChildren(...rows.map(c => {
+    const tr = document.createElement('tr');
+    [c.awb, c.brand, c.reason_code, c.language, c.human_takeover ? c.state + ' (desk)' : c.state, c.outcome]
+      .forEach(v => tr.append(el('td', v)));
+    tr.onclick = () => { selected = c; show(); };
+    return tr;
+  }));
+}
+async function show() {
+  if (!selected) return;
+  const d = await api('conversations/' + selected.id);
+  $('detail').hidden = false;
+  $('title').textContent = selected.awb;
+  $('link').href = '/chat.html?c=' + selected.id;
+  $('chat').replaceChildren(...d.messages.map(m => el('div', m.sender + ': ' + m.body)));
+  $('timeline').replaceChildren(...d.timeline.map(t =>
+    el('div', new Date(t.created_at).toLocaleString() + '  ' + t.event_type + ' ' + (t.detail === '{}' ? '' : t.detail))));
+}
+document.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
+  await api('conversations/' + selected.id + '/' + b.dataset.a,
+    {method: 'POST', body: JSON.stringify({text: $('text').value})});
+  if (b.dataset.a === 'reply') $('text').value = '';
+  await load(); await show();
+});
+const refresh = () => load().then(show).catch(() => {});
+refresh(); setInterval(refresh, 5000);
+</script>
+</html>
