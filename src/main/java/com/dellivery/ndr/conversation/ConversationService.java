@@ -61,18 +61,19 @@ public class ConversationService {
         boolean optedOut = jdbc.sql("select count(*) from opt_out where phone_hash = ?")
                 .param(phoneHash).query(Integer.class).single() > 0;
         UUID id = UUID.randomUUID();
+        String lang = Messages.supported(event.path("customer").path("preferred_language").asString(""));
         Engine.State state = optedOut
-                ? new Engine.State("OPTED_OUT", reason, null, Map.of())
-                : Engine.State.start(reason);
+                ? new Engine.State("OPTED_OUT", reason, null, Map.of(), lang)
+                : Engine.State.start(reason, lang);
         jdbc.sql("""
                 insert into conversation (id, tenant_ref, awb, ndr_id, state, language, pending)
-                values (?, ?, ?, ?, ?, 'en', ?::jsonb)
-                """).params(id, tms.tenantRef(), awb, ndrId, state.phase(), JSON.writeValueAsString(state)).update();
+                values (?, ?, ?, ?, ?, ?, ?::jsonb)
+                """).params(id, tms.tenantRef(), awb, ndrId, state.phase(), lang, JSON.writeValueAsString(state)).update();
         clients.put(id, tms);
         timeline(tms, awb, "NDR_RECEIVED", Map.of("reason", reason));
         if (optedOut) return new Started(id.toString(), List.of());
 
-        String hello = Engine.opening(reason, event.path("brand").asString("your"));
+        String hello = Engine.opening(reason, event.path("brand").asString("your"), lang);
         say(tms, awb, id, "AGENT", hello);
         return new Started(id.toString(), List.of(hello));
     }
@@ -104,18 +105,16 @@ public class ConversationService {
             var result = writes.write(tms, awb, (String) row.get("ndr_id"), turn.write(), payload);
             timeline(tms, awb, "WRITE_" + result, Map.of("action", turn.write()));
             if (!turn.write().equals("opt-out")) {
-                reply = result == WriteService.Result.DONE
-                        ? "Done, it's updated. Thank you!"
-                        : "I've noted your request. Our team will confirm it with you.";
+                reply = Messages.get(turn.state().lang(), result == WriteService.Result.DONE ? "done" : "noted");
                 if (result == WriteService.Result.PENDING) dbState = "WRITING";
             }
         }
 
         jdbc.sql("""
-                update conversation set state = ?, pending = ?::jsonb, outcome = coalesce(?, outcome),
+                update conversation set state = ?, language = ?, pending = ?::jsonb, outcome = coalesce(?, outcome),
                     resolved_at = case when ? = 'RESOLVED' then now() else resolved_at end
                 where id = ?
-                """).params(dbState, JSON.writeValueAsString(turn.state()), turn.write(), dbState, id).update();
+                """).params(dbState, turn.state().lang(), JSON.writeValueAsString(turn.state()), turn.write(), dbState, id).update();
 
         if (reply == null) return List.of();
         say(tms, awb, id, "AGENT", reply);

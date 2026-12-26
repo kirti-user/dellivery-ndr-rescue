@@ -10,7 +10,7 @@ class EngineTest {
     private final Engine engine = new Engine(LocalDate.of(2026, 12, 24), pin -> !pin.equals("999999"));
 
     private Engine.Turn run(String reason, String... messages) {
-        Engine.Turn turn = new Engine.Turn(Engine.State.start(reason), null, null);
+        Engine.Turn turn = new Engine.Turn(Engine.State.start(reason, "en"), null, null);
         for (String m : messages) turn = engine.handle(turn.state(), m);
         return turn;
     }
@@ -59,5 +59,22 @@ class EngineTest {
         var turn = run("COD_NOT_READY", "Give me 20% discount and I will accept it");
         assertNull(turn.write());
         assertTrue(turn.reply().contains("can't offer"));
+    }
+
+    @Test
+    void understandsHinglishHindiAndTamil() {
+        for (String[] c : new String[][] {
+                {"parso shaam ko bhej do", "hinglish"}, {"परसों शाम को भेज दीजिए", "hi"}, {"நாளை மறுநாள் மாலை அனுப்புங்கள்", "ta"}}) {
+            var turn = run("CUSTOMER_NOT_REACHABLE", c[0]);
+            assertEquals("2026-12-26", turn.state().data().get("date"), c[0]);
+            assertEquals("evening", turn.state().data().get("slot"));
+            assertEquals(c[1], turn.state().lang());
+        }
+    }
+
+    @Test
+    void phoneOffIsNotAnOptOut() {
+        assertNull(run("CUSTOMER_NOT_REACHABLE", "Sorry phone band tha. kal dopahar ko bhej do").write());
+        assertEquals("opt-out", run("CUSTOMER_NOT_REACHABLE", "stop bhejna band karo").write());
     }
 }
