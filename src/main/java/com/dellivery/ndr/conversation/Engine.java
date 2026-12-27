@@ -26,8 +26,8 @@ public final class Engine {
             + "|\\bstop (bhejna|messag\\w*) band|\\b(message|msg) (bhejna )?band kar|मैसेज (भेजना )?बंद|செய்தி அனுப்பாதீர்");
     private static final Pattern ABUSE = p("\\b(idiots?|useless|stupid|go to hell|worst|shut up|scam(mers)?|pagal|bek?a+r|dimaa?g mat)\\b"
             + "|बेकार|परेशान मत|பயனற்ற|தொல்லை");
-    private static final Pattern MONEY = p("\\b(discount|refund|cashback|free)\\b|\\d+ ?%|% ?off|छूट|रिफंड|தள்ளுபடி");
-    private static final Pattern RTO = p("never ordered|did ?n[o']?t order|\\bcancel\\b|do ?n[o']?t want|not interested|return it|send it back"
+    private static final Pattern MONEY = p("\\b(discount|refund|cashback|free (delivery|shipping)|for free)\\b|\\d+ ?%|% ?off|छूट|रिफंड|தள்ளுபடி");
+    private static final Pattern RTO = p("never ordered|did ?n[o']?t order|(?<!n't )(?<!not )\\\\bcancel\\\\b|do ?n[o']?t want(?! (it )?(today|tomorrow|on ))|not interested|return it|send it back"
             + "|\\bnahi+n? chahiye|order (hi )?nahi|wapas (le|bhej)|नहीं चाहिए|वापस ले|रद्द|ऑर्डर नहीं|வேண்டாம்|ரத்து|ஆர்டர் செய்யவில்லை|திருப்பி அனுப்ப");
     private static final Pattern PREPAID = p("\\b(prepaid|pay(ing)? online|online (pay\\w*)|upi)\\b|ऑनलाइन|ஆன்லைன");
     private static final Pattern YES = p("^\\s*((yes|yeah|yep|yup|correct|ok|okay|confirm(ed)?|sure|right|haa+n?|ji|sahi|theek)\\b|हाँ|हां|जी|सही|ஆம்|ஆமாம்|சரி)");
