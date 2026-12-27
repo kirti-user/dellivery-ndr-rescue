@@ -77,4 +77,11 @@ class EngineTest {
         assertNull(run("CUSTOMER_NOT_REACHABLE", "Sorry phone band tha. kal dopahar ko bhej do").write());
         assertEquals("opt-out", run("CUSTOMER_NOT_REACHABLE", "stop bhejna band karo").write());
     }
+
+    @Test
+    void aNoIsNeverTreatedAsAYes() {
+        for (String reply : new String[] {"ji nahi", "sahi nahi hai", "जी नहीं", "சரி இல்லை", "ok but make it morning"}) {
+            assertNull(run("CUSTOMER_NOT_REACHABLE", "tomorrow evening", reply).write(), reply);
+        }
+    }
 }

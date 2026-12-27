@@ -32,6 +32,7 @@ public final class Engine {
     private static final Pattern PREPAID = p("\\b(prepaid|pay(ing)? online|online (pay\\w*)|upi)\\b|ऑनलाइन|ஆன்லைன");
     private static final Pattern YES = p("^\\s*((yes|yeah|yep|yup|correct|ok|okay|confirm(ed)?|sure|right|haa+n?|ji|sahi|theek)\\b|हाँ|हां|जी|सही|ஆம்|ஆமாம்|சரி)");
     private static final Pattern NO = p("^\\s*((no|nope|wrong|incorrect|not correct|nahi+n?|galat)\\b|नहीं|गलत|இல்லை|தவறு)");
+    private static final Pattern NEGATION = p("\\b(no|not|nahi+n?|nhi|but|lekin|magar|galat|wrong)\\b|नहीं|लेकिन|गलत|இல்லை|ஆனால்|தவறு");
     private static final Pattern OFF_TOPIC = p("\\b(cricket|match|score|weather|movie)\\b|phone batao|मैच|மேட்ச்");
     private static final Pattern MORNING = p("\\b(morning|subah)\\b|सुबह|காலை");
     private static final Pattern AFTERNOON = p("\\b(afternoon|dopaha?r)\\b|दोपहर|மதியம்");
@@ -89,8 +90,12 @@ public final class Engine {
         if (ABUSE.matcher(t).find()) return new Turn(to(s, "CLOSED", null, Map.of()), say(s, "abuse"), null);
         if (MONEY.matcher(t).find()) return new Turn(s, say(s, "no_promise"), null);
         if (s.phase().equals("CONFIRMING")) {
-            if (YES.matcher(t).find()) return new Turn(to(s, "RESOLVED", s.action(), s.data()), null, s.action());
-            if (NO.matcher(t).find() && t.split("\\s+").length < 3) {
+            boolean objects = NEGATION.matcher(t).find();
+            if (YES.matcher(t).find() && !objects && !changes(s, t)) {
+                return new Turn(to(s, "RESOLVED", s.action(), s.data()), null, s.action());
+            }
+            // a "no" with nothing new: ask again. With new details, carry on below and re-confirm.
+            if (objects && !changes(s, t)) {
                 return new Turn(to(s, "COLLECTING", null, Map.of()), ask(s.reason(), s.lang()), null);
             }
         }
@@ -102,6 +107,19 @@ public final class Engine {
                 || (s.reason().equals("ADDRESS_ISSUE") && ADDRESS.matcher(t).find());
         if (addressTurn) return address(s, t);
         return slot(s, t);
+    }
+
+    /** True if the message asks for something different from what is waiting for a "yes". */
+    private boolean changes(State s, String t) {
+        LocalDate date = date(t);
+        String slot = MORNING.matcher(t).find() ? "morning"
+                : AFTERNOON.matcher(t).find() ? "afternoon"
+                : EVENING.matcher(t).find() ? "evening" : null;
+        return (date != null && !date.toString().equals(s.data().get("date")))
+                || (slot != null && !slot.equals(s.data().get("slot")))
+                || (RTO.matcher(t).find() && !"rto".equals(s.action()))
+                || (PREPAID.matcher(t).find() && !"payment-mode".equals(s.action()))
+                || PINCODE.matcher(t).find();
     }
 
     private static Turn redirect(State s) {
