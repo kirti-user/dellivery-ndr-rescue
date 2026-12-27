@@ -37,12 +37,12 @@ A booked re-attempt is not yet a delivery. Rescued % is an early signal; final s
 
 ## 5. Scope
 **In scope (5 days)**
-- Polling (webhook as a shortcut) and a TMS client with retries, rate limiting, pagination and idempotent writes.
+- Polling (webhook not built) and a TMS client with retries, rate limiting, pagination and idempotent writes.
 - Web chat agent for all five reasons in four languages, with confirmation before any write.
 - Re-attempt, address, prepaid, RTO and opt-out write-backs, with a timeline per shipment.
 - One reminder, then handover to the desk.
 - Ops console with filters, takeover and metrics.
-- Masking of personal data, STOP handling, polite closing on abuse.
+- Keeping personal data out of logs, STOP handling, polite closing on abuse.
 
 **Out of scope**
 - Real WhatsApp Business integration (web chat stands in).
@@ -57,11 +57,11 @@ Re-attempts run from today to 3 days ahead (IST), never Sunday, in morning, afte
 ## 7. Risks
 | Risk | Mitigation |
 |---|---|
-| A write succeeds but the response is lost, causing a double booking | Stable Idempotency-Key; check the timeline before any new write |
+| A write succeeds but the response is lost, causing a double booking | Stable Idempotency-Key; database allows one live write of each type per NDR |
 | TMS errors and 30 requests/minute slow the agent | Backoff, honour Retry-After, give writes priority over polling |
-| Webhook drops events | Poll regardless; deduplicate on NDR ID |
-| Personal data reaches the AI model | Parse addresses locally; mask before every model call |
-| Wrong date or intent understood | Echo back and confirm; hand unclear cases to the desk |
+| Webhook drops events | Poll only; deduplicate on NDR ID |
+| Personal data reaches a third party | No AI model is used; no personal data is sent to one |
+| Wrong date or intent understood | Echo back and confirm; repeat the question; the desk can take over |
 | Model invents a promise | Customer replies come from fixed templates |
 
 Sample conversations are highly templated, so we add messier test cases of our own.
