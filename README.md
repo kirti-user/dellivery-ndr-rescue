@@ -69,3 +69,7 @@ Enabled with `EVAL_HOOKS_ENABLED=true`.
 - A confirmed slot cannot be changed in chat.
 - Single instance. TMS keys used by the test hooks are kept in memory only.
 - RTO rate, re-attempt success and cost per rescue are not measured yet.
+
+## AI usage log
+- Used AI assistants (Claude / Gemini) for architecture planning, drafting boilerplate and unit tests, debugging the confirmation-matching bug (`"ji nahi"` / `"ok but make it morning"`), and verifying deployment logs.
+- All code, migrations, live sandbox tests, and trade-off decisions were reviewed and verified locally and on Render.
